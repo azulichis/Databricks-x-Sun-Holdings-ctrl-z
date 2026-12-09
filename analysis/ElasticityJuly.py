@@ -1,16 +1,16 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # Elasticidad de precio - aumento de julio de 2026 (régimen B_new)
+# MAGIC # Price elasticity - July 2026 price increase (B_new regime)
 # MAGIC
-# MAGIC **Diseño.** El aumento de lista llegó a ~112 tiendas en la misma semana (6-jul-2026), así que no hay tiendas de control.
-# MAGIC La variación viene de los **ítems**: algunos subieron (tratados) y otros no (control), dentro de las mismas semanas.
+# MAGIC **Design.** The list-price increase reached ~112 stores in the same week (2026-07-06), so there are no control stores.
+# MAGIC The variation comes from the **items**: some went up (treated) and others did not (control), within the same weeks.
 # MAGIC
-# MAGIC **Modelo.** Regresión de Poisson (PPML): `units ~ ln(precio) + efecto fijo de ítem + efecto fijo de semana`.
-# MAGIC El coeficiente de `ln(precio)` se lee directo como **elasticidad**.
+# MAGIC **Model.** Poisson regression (PPML): `units ~ ln(price) + item fixed effect + week fixed effect`.
+# MAGIC The coefficient of `ln(price)` reads directly as the **elasticity**.
 # MAGIC
-# MAGIC **Reglas.** Solo unidades con precio positivo (`is_sale_line`), solo ventas regulares, solo desde 2-feb-2026 (régimen nuevo),
-# MAGIC se excluye la semana del aumento. Con ~10 ítems tratados hay pocos "clusters", por eso además de errores agrupados
-# MAGIC se hace una **prueba de permutación** y un **event study** con prueba de tendencias previas.
+# MAGIC **Rules.** Only units with a positive price (`is_sale_line`), only regular sales, only from 2026-02-02 (new regime),
+# MAGIC the week of the increase is excluded. With ~10 treated items there are few "clusters", so besides clustered errors
+# MAGIC there is a **permutation test** and an **event study** with a pre-trends test.
 
 # COMMAND ----------
 
@@ -23,21 +23,21 @@ import statsmodels.api as sm
 import statsmodels.formula.api as smf
 import matplotlib.pyplot as plt
 
-# --- Configuración ---------------------------------------------------------
-PANEL_START = "2026-02-02"      # lunes; primer día completo del régimen nuevo
-PANEL_END = "2026-09-27"        # domingo; último día con datos
-EVENT_WEEK = "2026-07-06"       # semana del aumento (lunes)
-TOP_N_ITEMS = 40                # ítems con más unidades en la ventana
-THRESHOLD = 1.03                # un ítem "subió" si su mediana de precio sube >= 3%
-GREY_ZONE_MIN = 1.005           # entre 0.5% y 3%: ambiguo, se excluye
+# --- Configuration ---------------------------------------------------------
+PANEL_START = "2026-02-02"      # Monday; first full day of the new regime
+PANEL_END = "2026-09-27"        # Sunday; last day with data
+EVENT_WEEK = "2026-07-06"       # week of the increase (Monday)
+TOP_N_ITEMS = 40                # items with the most units in the window
+THRESHOLD = 1.03                # an item "went up" if its median price rises >= 3%
+GREY_ZONE_MIN = 1.005           # between 0.5% and 3%: ambiguous, excluded
 SEGMENT = "daypart"             # "daypart" | "channel_group" | "all"
-MIN_PRE_UNITS = 200             # unidades mínimas por ítem en las 4 semanas previas
-N_PERM = 500                    # permutaciones para la prueba de aleatorización
+MIN_PRE_UNITS = 200             # minimum units per item in the 4 previous weeks
+N_PERM = 500                    # permutations for the randomization test
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 1) Panel semanal por ítem (Spark -> pandas)
+# MAGIC ## 1) Weekly panel per item (Spark -> pandas)
 
 # COMMAND ----------
 
@@ -92,13 +92,13 @@ print(units_pd.shape, price_pd.shape, items_pd.shape)
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 2) Funciones (preparación y estimación)
+# MAGIC ## 2) Functions (preparation and estimation)
 
 # COMMAND ----------
 
 def prepare(units_pd, price_pd, event_week, thr=THRESHOLD, grey_min=GREY_ZONE_MIN,
             min_pre_units=MIN_PRE_UNITS):
-    """Completa la malla ítem x semana x segmento con ceros y marca ítems tratados."""
+    """Fill the item x week x segment grid with zeros and flag treated items."""
     u = units_pd.copy()
     p = price_pd.copy()
     u["week_start"] = pd.to_datetime(u["week_start"])
@@ -117,7 +117,7 @@ def prepare(units_pd, price_pd, event_week, thr=THRESHOLD, grey_min=GREY_ZONE_MI
     df["list_price"] = df.groupby("item_key")["list_price"].transform(lambda s: s.ffill().bfill())
     df["rel_week"] = ((df["week_start"] - ev).dt.days // 7).astype(int)
 
-    # Precio previo (rel -5..-2) vs posterior (rel +1..+4), por ítem
+    # Price before (rel -5..-2) vs. after (rel +1..+4), per item
     wk = df.drop_duplicates(["item_key", "week_start"])
     pre = wk[wk["rel_week"].between(-5, -2)].groupby("item_key")["list_price"].median()
     post = wk[wk["rel_week"].between(1, 4)].groupby("item_key")["list_price"].median()
@@ -136,14 +136,14 @@ def prepare(units_pd, price_pd, event_week, thr=THRESHOLD, grey_min=GREY_ZONE_MI
 
 
 def fit_ppml(df, cluster=True):
-    """Poisson con efectos fijos de ítem y semana. beta(ln_price) = elasticidad."""
+    """Poisson with item and week fixed effects. beta(ln_price) = elasticity."""
     kw = dict(cov_type="cluster", cov_kwds={"groups": pd.factorize(df["item_key"])[0]}) if cluster else {}
     return smf.glm("units ~ ln_price + C(item_key) + C(week_idx)", data=df,
                    family=sm.families.Poisson()).fit(**kw)
 
 
 def perm_test(df, n_perm=N_PERM, seed=1):
-    """Prueba de aleatorización: reasigna al azar las trayectorias de precio entre ítems."""
+    """Randomization test: randomly reassign the price paths across items."""
     rng = np.random.default_rng(seed)
     obs = fit_ppml(df, cluster=False).params["ln_price"]
     wk = df.drop_duplicates(["item_key", "week_start"]).copy()
@@ -167,10 +167,10 @@ def perm_test(df, n_perm=N_PERM, seed=1):
 
 
 def event_study(df, ref=-1):
-    """Efecto por semana relativa para ítems tratados vs control (Poisson, ref = semana -1).
+    """Effect per relative week for treated vs. control items (Poisson, ref = week -1).
 
-    Las variables "tratado x semana relativa" se construyen a mano (sin la semana de referencia)
-    para que el diseño no quede colineal con los efectos fijos de ítem y de semana.
+    The "treated x relative week" variables are built by hand (without the reference week)
+    so the design is not collinear with the item and week fixed effects.
     """
     d = df.copy()
     rels = sorted(r for r in d["rel_week"].unique() if r != ref)
@@ -188,8 +188,8 @@ def event_study(df, ref=-1):
         b, se = m.params[col(r)], m.bse[col(r)]
         rows.append((r, b, b - 1.96 * se, b + 1.96 * se, col(r)))
     es = pd.DataFrame(rows, columns=["rel_week", "coef", "lo", "hi", "name"]).sort_values("rel_week")
-    # Prueba de tendencias previas con UNA sola restricción: promedio de los efectos previos = 0.
-    # (Una prueba conjunta con ~20 restricciones y solo ~30 ítems como clusters no es confiable.)
+    # Pre-trends test with ONE restriction: mean of the pre-period effects = 0.
+    # (A joint test with ~20 restrictions and only ~30 items as clusters is not reliable.)
     pre_names = list(es.loc[es["rel_week"] < ref, "name"])
     p_pre = np.nan
     if pre_names:
@@ -202,7 +202,7 @@ def event_study(df, ref=-1):
 
 
 def by_segment(df):
-    """Elasticidad por segmento (franja horaria o canal) + prueba conjunta de igualdad."""
+    """Elasticity per segment (daypart or channel) + joint test of equality."""
     out = []
     for s, g in df.groupby("seg"):
         g = g[g["item_key"].isin(g.groupby("item_key")["units"].sum().loc[lambda x: x > 0].index)]
@@ -213,7 +213,7 @@ def by_segment(df):
         out.append((s, b, se, b - 1.96 * se, b + 1.96 * se, g["units"].sum()))
     seg_tab = pd.DataFrame(out, columns=["seg", "elasticity", "se", "lo", "hi", "units"])
 
-    # Modelo agrupado con pendiente propia por segmento y errores agrupados por ítem
+    # Pooled model with its own slope per segment and errors clustered by item
     d = df.copy()
     d["item_seg"] = d["item_key"].astype(str) + "_" + d["seg"]
     d["week_seg"] = d["week_idx"].astype(str) + "_" + d["seg"]
@@ -221,8 +221,8 @@ def by_segment(df):
     for k, s in enumerate(segs):
         d[f"lnp_{k}"] = d["ln_price"] * (d["seg"] == s)
     f = "units ~ " + " + ".join(f"lnp_{k}" for k in range(len(segs))) + " + C(item_seg) + C(week_seg)"
-    # Los efectos fijos item_seg y week_seg comparten una constante por segmento (rango deficiente a
-    # propósito); las pendientes por segmento sí están identificadas, por eso se silencia el aviso.
+    # The item_seg and week_seg fixed effects share one constant per segment (rank-deficient on
+    # purpose); the per-segment slopes are identified, so the warning is silenced.
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         m = smf.glm(f, data=d, family=sm.families.Poisson()).fit(
@@ -242,9 +242,9 @@ def plot_event_study(es, p_pre, path=None):
     ax.axvline(-0.5, color="red", ls="--", lw=1)
     ax.errorbar(es["rel_week"], es["coef"], yerr=[es["coef"] - es["lo"], es["hi"] - es["coef"]],
                 fmt="o", capsize=2)
-    ax.set_xlabel("Semanas relativas al aumento (0 = semana del 6-jul-2026)")
-    ax.set_ylabel("Efecto log en unidades (tratados vs control)")
-    ax.set_title(f"Event study (p-valor del promedio de efectos previos = {p_pre:.2f})")
+    ax.set_xlabel("Weeks relative to the increase (0 = week of 2026-07-06)")
+    ax.set_ylabel("Log effect on units (treated vs. control)")
+    ax.set_title(f"Event study (p-value of the mean pre-period effect = {p_pre:.2f})")
     plt.tight_layout()
     if path:
         plt.savefig(path, dpi=150)
@@ -253,22 +253,22 @@ def plot_event_study(es, p_pre, path=None):
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 3) Preparar y revisar tratados vs control
+# MAGIC ## 3) Prepare and review treated vs. control
 
 # COMMAND ----------
 
 df, info = prepare(units_pd, price_pd, EVENT_WEEK)
 names = items_pd.set_index("item_key")["menu_item"]
 info_view = info.join(names).sort_values("price_ratio", ascending=False)
-display(info_view.reset_index())   # price_ratio = precio posterior / previo; treated = sube >= 3%
+display(info_view.reset_index())   # price_ratio = price after / before; treated = rises >= 3%
 
-print("Ítems en la muestra:", df["item_key"].nunique(),
-      "| tratados:", df.drop_duplicates("item_key")["treated"].sum())
+print("Items in the sample:", df["item_key"].nunique(),
+      "| treated:", df.drop_duplicates("item_key")["treated"].sum())
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 4) Elasticidad principal (todas las franjas juntas, sin la semana del aumento)
+# MAGIC ## 4) Main elasticity (all dayparts together, without the week of the increase)
 
 # COMMAND ----------
 
@@ -277,32 +277,32 @@ main_all = main.groupby(["item_key", "week_start", "week_idx", "rel_week", "trea
                         as_index=False)["units"].sum()
 m_main = fit_ppml(main_all)
 b, se = m_main.params["ln_price"], m_main.bse["ln_price"]
-print(f"Elasticidad de precio: {b:.2f}  (IC95% {b - 1.96*se:.2f} a {b + 1.96*se:.2f}, errores agrupados por ítem)")
+print(f"Price elasticity: {b:.2f}  (95% CI {b - 1.96*se:.2f} to {b + 1.96*se:.2f}, errors clustered by item)")
 
 obs, perm_betas, p_perm = perm_test(main_all)
-print(f"Prueba de permutación (ítems): beta observado = {obs:.2f}, p-valor = {p_perm:.3f}")
+print(f"Permutation test (items): observed beta = {obs:.2f}, p-value = {p_perm:.3f}")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 5) Event study y prueba de tendencias previas
+# MAGIC ## 5) Event study and pre-trends test
 
 # COMMAND ----------
 
 es_all = df.groupby(["item_key", "week_start", "week_idx", "rel_week", "treated"],
                     as_index=False)["units"].sum()
 es, p_pre = event_study(es_all)
-print(f"Prueba de tendencias previas (H0: promedio de efectos previos = 0): p = {p_pre:.3f}")
+print(f"Pre-trends test (H0: mean of pre-period effects = 0): p = {p_pre:.3f}")
 plot_event_study(es, p_pre)
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 6) Heterogeneidad por segmento (franja horaria o canal)
+# MAGIC ## 6) Heterogeneity by segment (daypart or channel)
 
 # COMMAND ----------
 
 if SEGMENT != "all":
     seg_tab, p_equal = by_segment(main)
     display(seg_tab)
-    print(f"Prueba de igualdad de elasticidades entre segmentos: p = {p_equal:.3f}")
+    print(f"Test of equal elasticities across segments: p = {p_equal:.3f}")

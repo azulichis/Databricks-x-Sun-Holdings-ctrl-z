@@ -1,22 +1,22 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # Después del EDA: costo de los programas de promoción
-# MAGIC Preguntas de seguimiento al EDA sobre `fact_check`: qué programas cuestan más, cómo evoluciona su costo,
-# MAGIC qué tiendas y horas concentran los checks gratis (FREE) y qué pasó con las promociones en agosto de 2025.
+# MAGIC # After the EDA: cost of the promotion programs
+# MAGIC Follow-up questions to the EDA on `fact_check`: which programs cost the most, how their cost evolves,
+# MAGIC which stores and hours concentrate the free (FREE) checks, and what happened with promotions in August 2025.
 # MAGIC
-# MAGIC > Algunas consultas usan valores y columnas de una versión anterior del gold. Están marcadas con **NOTA**.
+# MAGIC > Some queries use values and columns from an earlier version of gold. They are marked with **NOTE**.
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 1. Costo por programa de promoción
+# MAGIC ## 1. Cost per promotion program
 
 # COMMAND ----------
 
-# DBTITLE 1,Resumen por régimen y programa
+# DBTITLE 1,Summary by regime and program
 # MAGIC %sql
-# MAGIC -- NOTA: en el gold actual `pos_regime` vale 'legacy' / 'current' (antes 'A_old' / 'B_new'). `net_sales_pre_tax` ahora es `net_sales`.
-# MAGIC -- Resumen por régimen y programa
+# MAGIC -- NOTE: in the current gold `pos_regime` is 'legacy' / 'current' (formerly 'A_old' / 'B_new'). `net_sales_pre_tax` is now `net_sales`.
+# MAGIC -- Summary by regime and program
 # MAGIC SELECT pos_regime, promo_program,
 # MAGIC        COUNT(*) AS checks,
 # MAGIC        ROUND(100 * COUNT(*) / SUM(COUNT(*)) OVER (PARTITION BY pos_regime), 2) AS pct_checks,
@@ -33,9 +33,9 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Tendencia mensual del costo
+# DBTITLE 1,Monthly cost trend
 # MAGIC %sql
-# MAGIC -- Tendencia mensual del costo
+# MAGIC -- Monthly cost trend
 # MAGIC SELECT d.month_year, c.promo_program,
 # MAGIC        COUNT(*) AS checks,
 # MAGIC        ROUND(SUM(COALESCE(c.check_discount, 0)), 0) AS discount_dollars
@@ -47,14 +47,14 @@
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 2. Concentración de los checks gratis (FREE)
+# MAGIC ## 2. Concentration of free (FREE) checks
 
 # COMMAND ----------
 
-# DBTITLE 1,Concentración de checks FREE por tienda (POS actual)
+# DBTITLE 1,FREE checks by store (current POS)
 # MAGIC %sql
-# MAGIC -- NOTA: en el gold actual `pos_regime` vale 'legacy' / 'current' (antes 'A_old' / 'B_new').
-# MAGIC -- Concentración por tienda (sistema nuevo)
+# MAGIC -- NOTE: in the current gold `pos_regime` is 'legacy' / 'current' (formerly 'A_old' / 'B_new').
+# MAGIC -- Concentration by store (new system)
 # MAGIC SELECT c.store_key,
 # MAGIC        COUNT(*) AS checks,
 # MAGIC        SUM(CASE WHEN c.promo_program = 'FREE' THEN 1 ELSE 0 END) AS free_checks,
@@ -69,10 +69,10 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Checks FREE por hora del día
+# DBTITLE 1,FREE checks by hour of day
 # MAGIC %sql
-# MAGIC -- NOTA: en el gold actual `pos_regime` vale 'legacy' / 'current' (antes 'A_old' / 'B_new').
-# MAGIC -- Por hora del día
+# MAGIC -- NOTE: in the current gold `pos_regime` is 'legacy' / 'current' (formerly 'A_old' / 'B_new').
+# MAGIC -- By hour of day
 # MAGIC SELECT c.hour_24,
 # MAGIC        SUM(CASE WHEN c.promo_program = 'FREE' THEN 1 ELSE 0 END) AS free_checks,
 # MAGIC        COUNT(*) AS all_checks,
@@ -84,11 +84,11 @@
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 3. Intensidad de promociones en agosto de 2025
+# MAGIC ## 3. Promotion intensity in August 2025
 
 # COMMAND ----------
 
-# DBTITLE 1,Salto de PARTIAL_OR_OTHER en ago-2025, por tienda
+# DBTITLE 1,PARTIAL_OR_OTHER jump in Aug 2025, by store
 # MAGIC %sql
 # MAGIC WITH s AS (
 # MAGIC   SELECT c.store_key,
@@ -111,11 +111,11 @@
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 4. Productos y patrones de compra con promoción
+# MAGIC ## 4. Products and purchase patterns with promotions
 
 # COMMAND ----------
 
-# DBTITLE 1,Productos comprados junto con un cupón
+# DBTITLE 1,Products bought together with a coupon
 # MAGIC %sql
 # MAGIC WITH promo_txns AS (
 # MAGIC     SELECT DISTINCT 
@@ -139,9 +139,9 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,% de checks con promo por día y hora
+# DBTITLE 1,% of checks with a promo by day and hour
 # MAGIC %sql
-# MAGIC -- NOTA: en el gold actual `pos_regime` vale 'legacy' / 'current' (antes 'A_old' / 'B_new'). `net_sales_pre_tax` ahora es `net_sales`.
+# MAGIC -- NOTE: in the current gold `pos_regime` is 'legacy' / 'current' (formerly 'A_old' / 'B_new'). `net_sales_pre_tax` is now `net_sales`.
 # MAGIC SELECT d.day_of_week_iso, d.day_of_week_short, c.hour_24,
 # MAGIC        COUNT(*) AS checks,
 # MAGIC        ROUND(100 * AVG(CAST(c.promo_program IN ('P10', 'P20', 'P50', 'COUPON_LINE', 'PARTIAL_OR_OTHER') AS INT)), 2) AS pct_promo,
@@ -154,7 +154,7 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Bean Burrito a $2: tiendas con la promo por día
+# DBTITLE 1,$2 Bean Burrito: stores with the promo per day
 # MAGIC %sql
 # MAGIC WITH l AS (
 # MAGIC   SELECT f.store_key, d.full_date, f.quantity,

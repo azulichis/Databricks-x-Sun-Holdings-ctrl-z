@@ -1,47 +1,47 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # 3. Lectura del piloto
+# MAGIC # 3. Pilot readout
 # MAGIC
-# MAGIC **Qué hace:** cuando termine el piloto, compara cada oferta contra el control con inferencia por aleatorización, mide la contribución incremental,
-# MAGIC vigila la canibalización de otras franjas, aplica la regla **escalar / detener / no concluyente** y sugiere qué tiendas responden más
-# MAGIC (focalización por sensibilidad, Ascarza 2018).
+# MAGIC **What it does:** when the pilot ends, it compares each offer against control with randomization inference, measures the incremental contribution,
+# MAGIC watches for cannibalization of other dayparts, applies the **scale / stop / inconclusive** rule, and suggests which stores respond most
+# MAGIC (uplift targeting, Ascarza 2018).
 # MAGIC
-# MAGIC **Modo DEMO (`DEMO = True`):** fabrica un piloto de ejemplo para ver cómo se ve el resultado. **Esos números no son reales y no deben reportarse.**
-# MAGIC Con datos reales: `DEMO = False`, fechas del piloto y la tabla de asignación del notebook 2.
+# MAGIC **DEMO mode (`DEMO = True`):** builds an example pilot to show what the result looks like. **Those numbers are not real and must not be reported.**
+# MAGIC With real data: `DEMO = False`, the pilot dates, and the assignment table from notebook 2.
 
 # COMMAND ----------
 
 import numpy as np, pandas as pd
 import sys, os
-# model_lib.py debe estar como ARCHIVO (no como notebook) en esta misma carpeta. Esto agrega la carpeta del notebook al path.
+# model_lib.py must be a FILE (not a notebook) in this same folder. This adds the notebook's folder to the path.
 _nb_dir = os.path.dirname(dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get())
 for _p in (os.getcwd(), "/Workspace" + _nb_dir):
     if _p not in sys.path: sys.path.insert(0, _p)
 import model_lib as L
 
-DEMO = True                              # True = ensayo con datos FABRICADOS; False = piloto real
-DEMO_SCENARIO = "gana"                   # "gana" | "no_concluyente" | "pierde"  (solo cambia el ensayo)
+DEMO = True                              # True = dry run with MADE-UP data; False = real pilot
+DEMO_SCENARIO = "gana"                   # "gana" (wins) | "no_concluyente" (inconclusive) | "pierde" (loses)  (only changes the dry run)
 TARGET_DAYPART = "3_afternoon"
-PRE = ("2026-09-07", "2026-10-04")      # 4 semanas antes del piloto
-POST = ("2026-10-05", "2026-11-29")     # semanas del piloto
+PRE = ("2026-09-07", "2026-10-04")      # 4 weeks before the pilot
+POST = ("2026-10-05", "2026-11-29")     # pilot weeks
 ASSIGNMENT_TABLE = "tacobueno.discounting_gold.promo_pilot_assignment"
-MARGINS = (0.55, 0.65, 0.75)            # ASSUMPTION: sin datos de costo, la decisión se muestra con tres márgenes
-HURDLE = 0.0                            # contribución incremental mínima para escalar (dólares por tienda por semana)
+MARGINS = (0.55, 0.65, 0.75)            # ASSUMPTION: with no cost data, the decision is shown with three margins
+HURDLE = 0.0                            # minimum incremental contribution to scale (dollars per store per week)
 STRATA = "vol_t"
 
-# Mundos del ensayo: la oferta hace lo que dice el diccionario (lift u = aumento relativo de tickets). TODO ES INVENTADO.
+# Dry-run worlds: the offer does what the dictionary says (lift u = relative increase in checks). ALL OF IT IS MADE UP.
 _A10 = {"kind": "pct", "d": 0.10, "tau": 0.10}
 _B = {"kind": "free", "item_price": 2.0, "tau": 0.10, "e": 0.73, "kappa": 0.3}
 DEMO_SCENARIOS = {
-    "gana":           ({"A": {**_A10, "u": 0.07}, "B": {**_B, "u": 0.05}}, 0.15),                               # las dos suman tráfico
-    "no_concluyente": ({"A": {**_A10, "u": 0.02}, "B": {**_B, "u": 0.02}}, 0.15),                               # se pagan, pero poco
-    "pierde":         ({"A": {"kind": "pct", "d": 0.20, "tau": 0.20, "u": 0.01}, "B": {**_B, "u": 0.0}}, 0.30), # descuento fuerte, sin tráfico
+    "gana":           ({"A": {**_A10, "u": 0.07}, "B": {**_B, "u": 0.05}}, 0.15),                               # both add traffic
+    "no_concluyente": ({"A": {**_A10, "u": 0.02}, "B": {**_B, "u": 0.02}}, 0.15),                               # they pay off, but barely
+    "pierde":         ({"A": {"kind": "pct", "d": 0.20, "tau": 0.20, "u": 0.01}, "B": {**_B, "u": 0.0}}, 0.30), # deep discount, no traffic
 }
 
 # COMMAND ----------
 
 if DEMO:
-    try:                                  # si ya guardaste la asignación del notebook 2, el ensayo usa tus tiendas reales
+    try:                                  # if you already saved the assignment from notebook 2, the dry run uses your real stores
         base = spark.table(ASSIGNMENT_TABLE).toPandas()
     except Exception:
         rng = np.random.default_rng(8)
@@ -51,23 +51,23 @@ if DEMO:
         base = L.stratified_assignment(base, ["vol_t"], seed=8)
     offers, cannibal = DEMO_SCENARIOS[DEMO_SCENARIO]
     pilot = L.simulate_pilot_offers(base, offers, cannibal=cannibal)
-    print(f"*** ENSAYO ('{DEMO_SCENARIO}'): datos FABRICADOS, NO son resultados reales ***")
+    print(f"*** DRY RUN ('{DEMO_SCENARIO}'): MADE-UP data, NOT real results ***")
 else:
     assigned = spark.table(ASSIGNMENT_TABLE).toPandas()
     sales = spark.sql(L.pilot_store_sql(TARGET_DAYPART, PRE, POST)).toPandas().astype(float)
     pilot = assigned.merge(sales, on="store_id", how="inner")
-    print(f"{len(pilot)} tiendas con datos | {pilot['arm'].value_counts().to_dict()}")
+    print(f"{len(pilot)} stores with data | {pilot['arm'].value_counts().to_dict()}")
 
 out = L.store_outcomes(pilot, MARGINS)
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Resultados por oferta
-# MAGIC Cada fila es la diferencia entre la oferta y el control (intervalo de confianza 95% por bootstrap y p por re-aleatorización dentro de estratos).
-# MAGIC - `ln_checks` y `ln_net`: cambio relativo (0.05 ≈ +5%) en tickets y en venta neta de la franja.
-# MAGIC - `dcontrib_m*`: cambio en contribución semanal por tienda (dólares), con cada margen. **Es la métrica de decisión.**
-# MAGIC - `ln_net_other`: venta de las demás franjas de la misma tienda; un valor negativo sugiere canibalización.
+# MAGIC ## Results per offer
+# MAGIC Each row is the difference between the offer and control (95% bootstrap confidence interval, and p from re-randomization within strata).
+# MAGIC - `ln_checks` and `ln_net`: relative change (0.05 ≈ +5%) in checks and in the daypart's net sales.
+# MAGIC - `dcontrib_m*`: change in weekly contribution per store (dollars), with each margin. **This is the decision metric.**
+# MAGIC - `ln_net_other`: sales in the store's other dayparts; a negative value suggests cannibalization.
 
 # COMMAND ----------
 
@@ -84,12 +84,12 @@ display(res)
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Regla de decisión
-# MAGIC - **SCALE:** todo el intervalo de la contribución incremental está por encima de 0 con el margen supuesto.
-# MAGIC - **STOP:** todo el intervalo está por debajo de 0.
-# MAGIC - **INCONCLUSIVE:** el intervalo cruza 0. Se alarga el piloto o se rediseña la oferta.
+# MAGIC ## Decision rule
+# MAGIC - **SCALE:** the whole interval of the incremental contribution is above 0 with the assumed margin.
+# MAGIC - **STOP:** the whole interval is below 0.
+# MAGIC - **INCONCLUSIVE:** the interval crosses 0. Extend the pilot or redesign the offer.
 # MAGIC
-# MAGIC Si la decisión cambia entre márgenes, la oferta depende del costo: hay que pedírselo al cliente antes de escalar.
+# MAGIC If the decision changes across margins, the offer depends on cost: ask the client for it before scaling.
 
 # COMMAND ----------
 
@@ -99,10 +99,10 @@ display(summary.reset_index())
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## ¿Qué tiendas responden más? (exploratorio)
-# MAGIC Se predice el efecto de cada tienda con variables de la tienda (volumen, ticket, ineficiencia) usando validación cruzada: el efecto de la mitad
-# MAGIC "más sensible" contra la otra mitad se mide solo en tiendas que el modelo no vio. Con ~40 tiendas por brazo la potencia es baja:
-# MAGIC si `p_value` es alto, **no** hay evidencia de que unas tiendas respondan más que otras, y se escala parejo o se repite el piloto.
+# MAGIC ## Which stores respond most? (exploratory)
+# MAGIC Each store's effect is predicted from store variables (volume, ticket, idleness) using cross-validation: the effect of the half
+# MAGIC "most sensitive" vs. the other half is measured only on stores the model did not see. With ~40 stores per arm power is low:
+# MAGIC if `p_value` is high, there is **no** evidence that some stores respond more than others, so scale evenly or repeat the pilot.
 
 # COMMAND ----------
 
