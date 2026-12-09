@@ -7,16 +7,18 @@ A data pipeline with a **medallion** architecture (bronze → silver → gold) t
 - **Output schemas**: `discounting_bronze` (ingestion), `discounting_silver` (cleaning), `discounting_dim` (star schema), `discounting_gold` (analytics)
 - **Compute**: serverless + Photon, `current` channel
 
-## Bronze — `tb_transactions_raw`
+> **Technical documentation:** [`docs/TECHNICAL_DOCUMENTATION.md`](docs/TECHNICAL_DOCUMENTATION.md) covers the architecture, data model, data quality, the promotion model and pilot design (methods, formulas, assumptions, results), limitations, and how to run everything.
 
-**Tabla**: `tacobueno.discounting_bronze.tb_transactions_raw` (streaming table)
+## Bronze: `tb_transactions_raw`
 
-Ingesta *raw* de los CSV transaccionales diarios (`TB_Daily_TLD_MM-DD-YYYY-m.csv`) con Auto Loader (`cloudFiles`):
+**Table**: `tacobueno.discounting_bronze.tb_transactions_raw` (streaming table)
 
-- **Evolución de esquema controlada por nombre**: el POS tuvo 3 versiones de archivo (19 columnas hasta 2025-06-28, 21 desde 2025-06-29, 22 desde ~2026-07-01). Se declara el esquema de 22 columnas con los nombres crudos del header y `enforceSchema: false` + `rescuedDataColumn`, de modo que las versiones se alinean solas: la columna ausente en un archivo se lee como NULL y las inesperadas caen en `_rescued_data`.
-- Todo como `STRING` (fidelidad raw); el mapeo a `snake_case` (`Store #` → `store_id`, etc.) ocurre en la proyección porque Delta no acepta los nombres crudos.
-- Metadatos de linaje: `source_file` (`_metadata.file_path`) e `ingested_at`.
-- Los 24 archivos vacíos (solo header) se ingieren sin error (0 filas).
+Raw ingestion of the daily transaction CSV files (`TB_Daily_TLD_MM-DD-YYYY-m.csv`) with Auto Loader (`cloudFiles`):
+
+- **Schema evolution handled by column name**: the POS produced 3 file versions (19 columns up to 2025-06-28, 21 from 2025-06-29, 22 from about 2026-07-01). The 22-column schema is declared with the raw header names, with `enforceSchema: false` and a `rescuedDataColumn`, so the versions line up on their own: a column missing from a file is read as NULL and unexpected ones land in `_rescued_data`.
+- Everything is kept as `STRING` (raw fidelity); the mapping to `snake_case` (`Store #` to `store_id`, and so on) happens in the projection because Delta does not accept the raw column names.
+- Lineage metadata: `source_file` (`_metadata.file_path`) and `ingested_at`.
+- The 24 empty files (header only) are ingested without error (0 rows).
 
 ## Silver: `tb_transactions_clean`
 
@@ -110,3 +112,9 @@ databricks bundle run taco_bueno_descuentos_medallion
 ```
 
 A run recalculates all layers in dependency order: bronze → silver → star schema → analytical views.
+
+### Reruns and backfills
+
+- The daily job (`tacobueno_daily_pipeline`) runs at 06:00 (America/Chicago), allows one run at a time, retries twice with a 5-minute wait, and emails on failure.
+- It always runs with `full_refresh: false`. Auto Loader keeps a checkpoint of the files already read, so a rerun ingests only new files and does not duplicate rows; the silver and gold layers are recomputed from what is in bronze.
+- To backfill, drop the new daily files in `/Volumes/tacobueno/discounting/csvfiles/` and run the job again. Set `full_refresh` to `true` only on purpose and by hand (for example after changing a column definition), never in the scheduled run.ma → analytical views.
