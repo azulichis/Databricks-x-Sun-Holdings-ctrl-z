@@ -24,10 +24,10 @@ Normalizations applied to legacy rows (pos_regime = 'legacy'):
     gross - discount + tax (the raw `Total` is not kept; bronze still has it);
   * legacy channel codes (To Go, Inside, 3) have no reliable equivalent in the current
     taxonomy (store-level correlations 0.68 / 0.06 / -0.07), so they are labelled
-    'Legacy (sin mapeo)' instead of being guessed.
+    'Legacy (unmapped)' instead of being guessed.
 
 Business flags (computed once here, reused by gold): is_coupon_line, is_donation, is_void_line,
-is_component_line, is_addon_line, is_sale_line, is_bulk_line, hour_24, channel_group, pos_regime.
+is_component_line, is_addon_line, is_sale_line, is_bulk_line, has_valid_keys, hour_24, channel_group, pos_regime.
 `is_coupon_line` means any discount line (negative price with Coupon / OrderReduction / Bogo in its
 pos_code); `promo_type` and `promo_code` give the mechanism and the promotion identifier.
 
@@ -35,21 +35,20 @@ Redundant raw columns are not carried: `total` (replaced by check_total), `order
 (replaced by the *_flag columns) and `item_discount` (identical to discount_amount). The check-level
 discount is `check_discount`; the line-level one is `discount_amount`.
 
-Data quality: ALL expectations of the project live in this table. Rows that cannot be keyed
-(no date, store or check number) are dropped; everything else is kept and monitored, because
-the anomalies are informative (e.g. coupon lines carry negative prices on purpose).
+Data quality: ALL expectations of the project live in this table, and NO record is ever removed here.
+Every expectation only counts its violations in the pipeline UI; rows that fail (no date, store or
+check number, odd prices, ...) stay in silver because the anomalies are informative (e.g. coupon lines
+carry negative prices on purpose) and silver must reconcile with bronze row for row. The flag
+`has_valid_keys` marks the rows that can be keyed (date, store and check number present); the cleanup
+that removes unusable rows happens in GOLD (see gold_star_schema.py), never here.
 
-Known data anomalies (kept, monitored by warn-level expectations):
-  * Free items where Item Discount > gross (e.g. 'Chicken - Side').
-  * Pop = '3' rows (legacy code, meaning unknown).
 """
 
 from pyspark import pipelines as dp
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
-# Everything from 2025-01-01 onwards. Set to "2026-02-01" to keep only the current structure.
-SILVER_START_DATE = "2025-01-01"
+# Silver keeps EVERY source row (no date window, no drops). The analysis window is applied in gold.
 
 # The 'Report Group' column only exists in source files from this date on.
 REPORT_GROUP_ERA_START = "2025-06-29"
@@ -60,23 +59,25 @@ LEGACY_POPS = ("To Go", "Inside", "3")
 # Lines with 2..MAX_EXPLODE_QTY units are expanded to one row per unit; larger ones are bulk orders.
 MAX_EXPLODE_QTY = 50
 
-_TIME_PAT = r"^\s*(\d{1,2}):(\d{2})\s*([AaPp])[Mm]?\s*$"  
+_TIME_PAT = r"^\s*(\d{1,2}):(\d{2})\s*([AaPp])[Mm]?\s*$"   # e.g. "10:47 AM"
 
-# Discount lines are NEGATIVE-price lines whose pos_code names the promotion mechanism
+# Discount lines are NEGATIVE-price lines whose pos_code names the promotion mechanism:
+#   '001095(OrderReduction)', '001018(Coupon)'                (2025-12 .. 2026-07)
+#   'Coupon-640427727', 'Bogo-640432130', 'OrderReduction-640428058'   (from 2026-07-19)
 _DISCOUNT_CODE = r"(?i)(coupon|orderreduction|bogo)"
-
-# Add-ons / extras: priced lines with no menu_item, identified only by pos_code 
+# Add-ons / extras: priced lines with no menu_item, identified only by pos_code ('XT 001004', '*ADD Cheese').
 _ADDON_CODE = r"(?i)^(XT |\*?ADD )"
 
-# ── Data-quality expectations ───────────────────────
-# Hard rules: a row without these cannot be keyed or dated, so it is dropped.
-HARD_RULES = {
+# ── Data-quality expectations (the only place they are defined) ───────────────────────
+# NONE of them drops a row: they are all @dp.expect (count and keep). The key rules below are the
+# ones gold uses to decide which rows it cannot model (flag has_valid_keys).
+KEY_RULES = {
     "valid_txn_date": "txn_date IS NOT NULL",
     "valid_store_id": "store_id IS NOT NULL",
     "valid_check_number": "check_number IS NOT NULL",
 }
 
-# Soft rules: the row is kept and the violation is counted in the pipeline UI.
+# Monitoring rules: the row is kept and the violation is counted in the pipeline UI.
 SOFT_RULES = {
     "txn_date_not_in_future": "txn_date IS NULL OR txn_date <= current_date()",
     "known_transaction_type": "transaction_type IN ('Regular Sale', 'Discount', 'Void')",
@@ -101,6 +102,8 @@ SOFT_RULES = {
     "components_only_in_legacy": "NOT is_component_line OR pos_regime = 'legacy'",
     "pos_code_present": "pos_code IS NOT NULL",
 }
+
+ALL_RULES = {**KEY_RULES, **SOFT_RULES}      # 3 key rules + 16 monitors = 19 expectations, none drops rows
 
 
 def report_group_map():
@@ -167,7 +170,7 @@ def transform(bronze, rg_map):
     """Pure transformation (works on streaming or batch DataFrames); `rg_map` = report_group_map()."""
     pop = F.col("pop")
 
-    # 1) Typing, snake_case names, date parsing and start-date filter.
+    # 1) Typing, snake_case names and date parsing. No row is filtered out.
     typed = bronze.select(
         _num("store_id", "INT").alias("store_id"),
         _parse_date(F.col("date_raw")).alias("txn_date"),
@@ -193,7 +196,7 @@ def transform(bronze, rg_map):
         _num("total_rounding", "DOUBLE").alias("total_rounding"),
         F.col("source_file"),
         F.col("ingested_at"),
-    ).filter(F.col("txn_date").isNull() | (F.col("txn_date") >= F.to_date(F.lit(SILVER_START_DATE))))
+    )
 
     # 2) One row per unit (current structure). item_discount is a LINE total: split it across units.
     expandable = (F.col("source_quantity") > 1) & (F.col("source_quantity") <= MAX_EXPLODE_QTY)
@@ -208,9 +211,11 @@ def transform(bronze, rg_map):
         .withColumn(
             "quantity",
             F.when(expandable, F.lit(1))
-            .when(F.col("is_component_line"), F.lit(1))      
+            .when(F.col("is_component_line"), F.lit(1))      # components: one unit, no charge (see docstring)
             .otherwise(F.col("source_quantity")),
         )
+        # item_discount is the discount of the WHOLE source line (it already belongs to that line's item):
+        # split it evenly across the units that line was expanded into.
         .withColumn("discount_amount", F.col("source_item_discount") / F.when(expandable, F.col("source_quantity")).otherwise(F.lit(1)))
         .drop("source_item_discount")
     )
@@ -232,13 +237,20 @@ def transform(bronze, rg_map):
             F.when(pop == "Drive Thru", "Drive Thru")
             .when(pop == "Dine-In", "Dine-In")
             .when(pop == "Carry Out", "Carry Out")
-            .when(pop.isin("Online", "Mobile"), "Online (Own)")     
+            .when(pop.isin("Online", "Mobile"), "Online (Own)")      # Mobile grouped with own online (assumption)
             .when(pop.startswith("Online: "), "Third-Party Delivery")
-            .when(pop.isin(*LEGACY_POPS), "Legacy (sin mapeo)")
+            .when(pop.isin(*LEGACY_POPS), "Legacy (unmapped)")
             .when(pop.isNull(), "Unknown")
             .otherwise("Unmapped"),
         )
         .withColumn("hour_24", _hour_24())
+        # TRUE when the row can be keyed (date, store and check number present). Silver keeps the other
+        # rows; gold excludes them (it cannot build a check or a store key from them).
+        .withColumn(
+            "has_valid_keys",
+            F.col("txn_date").isNotNull() & F.col("store_id").isNotNull() & F.col("check_number").isNotNull(),
+        )
+        # "Coupon" in the broad sense: any discount line (Coupon, OrderReduction or Bogo).
         .withColumn(
             "is_coupon_line",
             F.coalesce((F.col("menu_price") < 0) & F.col("pos_code").rlike(_DISCOUNT_CODE), F.lit(False)),
@@ -287,6 +299,7 @@ def transform(bronze, rg_map):
             & ~F.col("is_donation")
             & ~F.col("is_component_line"),
         )
+        # Legacy Total had no tax and no discount; restate it as gross - discount + tax.
         .withColumn(
             "check_total",
             F.when(
@@ -321,15 +334,14 @@ def transform(bronze, rg_map):
 @dp.table(
     name="tacobueno.discounting_silver.tb_transactions_clean",
     comment=(
-        "Typed, cleaned line-level Taco Bueno transactions from 2025-01-01 onwards, normalized to the "
-        "current POS structure (one row per unit, current channel taxonomy, check_total restated as "
-        "gross - discount + tax), with business flags (coupon, donation, void, sale line, bulk) and "
-        "all project data-quality expectations."
+        "Typed, cleaned line-level Taco Bueno transactions, normalized to the current POS structure "
+        "(one row per unit, current channel taxonomy, check_total restated as gross - discount + tax), "
+        "with business flags (coupon, donation, void, sale line, bulk, has_valid_keys) and all project "
+        "data-quality expectations. No record is dropped here: unusable rows are excluded in gold."
     ),
     cluster_by=["txn_date", "store_id"],
 )
-@dp.expect_all_or_drop(HARD_RULES)
-@dp.expect_all(SOFT_RULES)
+@dp.expect_all(ALL_RULES)          # count violations, never drop a row
 def tb_transactions_clean():
     bronze = spark.readStream.table("tacobueno.discounting_bronze.tb_transactions_raw")
     return transform(bronze, report_group_map())

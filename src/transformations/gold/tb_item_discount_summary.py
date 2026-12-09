@@ -21,7 +21,7 @@ STAR = "tacobueno.discounting_dim"
 )
 def tb_item_discount_summary():
     lines = (
-        spark.read.table(f"{STAR}.fact_transaction_line")
+        spark.read.table(f"{STAR}.fact_transaction_line").where("is_analysis_ready")
         .where((F.col("pos_regime") == "legacy") & F.col("is_sale_line") & ~F.col("is_voided"))
     )
     items = spark.read.table(f"{STAR}.dim_item").select("item_key", "menu_item", "report_group")

@@ -1,8 +1,4 @@
-"""Gold layer: where the discount money goes, by POS structure and promotion program.
-
-Replaces tb_promo_period_comparison, which compared "with promotions" (2025) against "without
-promotions" (2026). That contrast measured the POS change (item-level discounts stopped being recorded),
-not the promotions: check-level discounts kept running at 6-8% of checks.
+"""Gold layer: where the discount money goes, by POS structure and promotion program
 
 Programs come from fact_check.promo_program: FREE (100% off), P10, P20, P50, COUPON_LINE (a discount
 line without a check-level anchor), PARTIAL_OR_OTHER and NONE. Cost is at list price (discount_total).
@@ -24,7 +20,7 @@ STAR = "tacobueno.discounting_dim"
 )
 def tb_promo_program_summary():
     base = (
-        spark.read.table(f"{STAR}.fact_check")
+        spark.read.table(f"{STAR}.fact_check").where("is_analysis_ready")
         .groupBy("pos_regime", "promo_program")
         .agg(
             F.count("*").alias("checks"),

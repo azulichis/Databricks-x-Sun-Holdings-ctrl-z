@@ -26,20 +26,23 @@ Types, cleans, and **harmonizes** transactions to the current POS structure (the
 
 - **Grain: one row per unit sold** (`quantity = 1`). Legacy lines with `quantity = 0` (combo components and modifiers, ~19% of legacy lines) are converted into 1-unit, no-charge rows and flagged `is_component_line`; lines with quantity 2–50 are exploded into one row per unit, with the line discount split evenly; more than 50 units are bulk orders (`is_bulk_line`, kept as a single row).
 - **Totals restatement**: the legacy `Total` (excluding tax and discount) is re-expressed as `check_total = gross − discount + tax`. The original values remain traceable via `pos_regime` (`legacy` / `current`).
-- **Channels**: current taxonomy of Drive Thru / Dine-In / Carry Out / Online / Mobile. Legacy codes (`To Go`, `Inside`, `3`) have no reliable mapping → `Legacy (sin mapeo)` (i.e., "Legacy (unmapped)").
-- **Business flags** (computed here and reused in gold): `is_coupon_line`, `is_donation`, `is_void_line`, `is_component_line`, `is_addon_line`, `is_sale_line`, `is_bulk_line`, plus `hour_24`, `channel_group`, `pos_regime`, `promo_type`, and `promo_code`.
-- **Data quality**: ALL of the project's expectations live here. Hard rules (drop): date, store, and check number present. Soft rules (warn, rows are kept): ~15 rules (future dates, negative discounts, voids with value, etc.), because the anomalies are informative (e.g., coupon lines carry a negative price on purpose).
+- **Channels**: current taxonomy of Drive Thru / Dine-In / Carry Out / Online / Mobile. Legacy codes (`To Go`, `Inside`, `3`) have no reliable mapping → `Legacy (unmapped)`.
+- **Business flags** (computed here and reused in gold): `is_coupon_line`, `is_donation`, `is_void_line`, `is_component_line`, `is_addon_line`, `is_sale_line`, `is_bulk_line`, `has_valid_keys`, plus `hour_24`, `channel_group`, `pos_regime`, `promo_type`, and `promo_code`.
+- **No record is dropped**: silver keeps every bronze row (no date window), so it reconciles with bronze row for row. `has_valid_keys` marks the rows that have date, store, and check number; the rows that cannot be used are excluded in gold, never here.
+- **Data quality**: ALL of the project's expectations live here (19 in total: 3 key rules and 16 monitors, such as future dates, negative discounts, or voids with value). All of them are `@dp.expect`: violations are counted in the pipeline UI and the row is kept, because the anomalies are informative (e.g., coupon lines carry a negative price on purpose).
 - Redundant raw columns are not carried over (`total`, `order_voided`, `item_voided`, `item_discount`).
 
 ## Gold: Star schema (`discounting_dim`)
 
-Defined in `gold_star_schema.py`. It reads only the harmonized silver table; fact and dimension keys are built with the **same helpers**, so referential integrity holds by construction (nulls map to the `Unknown` member).
+Defined in `gold_star_schema.py`. It reads only the harmonized silver table; fact and dimension keys are built with the **same helpers**, so referential integrity holds by construction (nulls map to the `Unknown` member, e.g. `date_key = -1`).
+
+Gold does not drop records either: every silver row is modeled. Rows that cannot be analyzed (missing date, store, or check number, or dated before `ANALYSIS_START_DATE` = 2025-01-01) carry `is_analysis_ready = FALSE` in `fact_transaction_line` and `fact_check`. The analytical views filter on that flag, and `discounting_gold.dq_gold_exclusions` counts the flagged rows by reason, so nothing disappears silently.
 
 **Dimensions**:
 
 | Table | Key | Contents |
 | --- | --- | --- |
-| `dim_date` | `date_key` (yyyymmdd) | Calendar from 2025-01-01 → +12 months: year, quarter, month (EN/ES), third of month, ISO weekday, `is_weekend` |
+| `dim_date` | `date_key` (yyyymmdd) | Calendar from 2025-01-01 (or the earliest date in silver, if earlier) → +12 months: year, quarter, month (EN/ES), third of month, ISO weekday, `is_weekend`; `-1` = Unknown date |
 | `dim_month` | `month_year` (YYYY-MM) | Monthly aggregate derived from `dim_date` |
 | `dim_store` | `store_key` | POS stores (`-1` = Unknown) |
 | `dim_channel` | `channel_key` | Order channel (`pop`) and its group, classified in silver |
@@ -60,8 +63,43 @@ Defined in `gold_star_schema.py`. It reads only the harmonized silver table; fac
 | `tb_promo_catalog` | Catalog of promotions from the current POS's **discount lines** (`Coupon`, `OrderReduction`, `Bogo` with their code): first/last day, active days, uses, checks, stores, and amount. Check-level discounts (10/20/50%/FREE) have no identifier and do not appear here |
 | `tb_item_discount_summary` | Item-level discounts from the **legacy** POS only (in the current one, the discount lives at check level or as a line): units, gross sales, discount dollars, and rate by menu item and report group |
 | `tb_store_ranking` | Store ranking: checks, active days, net sales, AOV, discount cost, % of promo checks, and free checks per 1,000 (current regime only, since its level changed with the migration) |
+| `dq_gold_exclusions` | Audit: how many rows are kept but flagged `is_analysis_ready = FALSE`, by reason (reasons overlap; do not add them up) |
 
 > Note: `tb_item_discount_summary` and `tb_promo_catalog` are complementary: they cover the two POS eras (legacy item-level vs. current discount lines).
+>
+> All analytical views read only the rows with `is_analysis_ready = TRUE`.
+
+## Analysis notebooks (`analysis/`)
+
+Databricks notebooks in source format (`.py`). Import them into the workspace with *Import → File* or sync the repo with Git folders. They are outside `src/transformations`, so the pipeline does not pick them up.
+
+| Notebook | What it does |
+| --- | --- |
+| `EDA.py` | Exploratory analysis: data quality, sales and discounts by item, store, day, hour, and month, coupon lines, check-level discounts by channel, and validation of the POS migration |
+| `Despues_del_EDA.py` | Follow-up on `fact_check`: cost by promotion program, concentration of free (FREE) checks by store and hour, and the August 2025 promo spike |
+| `promos_query.py` | Combos: what each combo includes (drinks, sides, sauces), net revenue per combo, and the price history of Combo 2 for a price-increase proposal |
+| `Elasticidad_de_precios.py` | Month-over-month price elasticity per product and classification into elastic / inelastic products |
+| `ElasticityApril2025.py` | Price elasticity of the April 2025 list-price increase (PPML with item and week fixed effects, permutation test, event study) |
+| `ElasticityJuly.py` | Same model for the July 2026 list-price increase (current POS) |
+| `Elasticity_Events.py` | Configurable version of the model for any price event (list increase or end of a promo), using effective or list price |
+
+> Some cells in `EDA.py` and `Despues_del_EDA.py` were written against an earlier version of silver/gold and reference columns or values that changed (`item_discount`, `total_discount`, `sales_amount`, `item_discount_amount`, `net_sales_pre_tax`, `pos_regime = 'A_old' / 'B_new'`). They are marked with `NOTA` comments.
+
+### Promotion model (`analysis/promo_analysis/`)
+
+A promotion model that sizes the opportunity and designs a randomized store pilot. Observational data can predict demand and size what is at stake, but it cannot prove that a promotion causes extra sales; that answer comes from the pilot.
+
+| File | What it does |
+| --- | --- |
+| `model_lib.py` | Shared Python library (pandas, numpy, scikit-learn, scipy) used by notebooks 01–05: demand baseline, break-even, pilot design and power, readout, sales bridge, and store archetypes. It must stay a **file** (not a notebook) in the same folder as the notebooks |
+| `Initial Analysis.py` | Initial checks: when coded coupons appear (by month, POS regime, store, and code), and how many rows are analysis-ready |
+| `01_baseline_and_opportunity.py` | Demand baseline per store and daypart without a new promotion (evaluated with WAPE against a naive benchmark) and an opportunity map of quiet dayparts with enough volume |
+| `02_scenarios_and_pilot_design.py` | Break-even lift for each offer, dollars at stake, stratified random assignment of stores to control / offer A / offer B, and power (stores and weeks needed) |
+| `03_pilot_readout.py` | Pilot readout: lift vs. control with randomization inference, incremental contribution, cannibalization guardrails, a scale / stop / inconclusive rule, and uplift targeting. `DEMO = True` generates a fake pilot (not real numbers) |
+| `04_sales_bridge.py` | Sales bridge between two periods: traffic, basket, mix, list price, new or retired items, and discounts; the bars add up exactly to the change in `fact_check.net_sales` |
+| `05_store_archetypes.py` | Store archetypes with PCA + K-means (k chosen by silhouette and stability), for use as pilot strata |
+
+> Assumptions such as contribution margin, free-item price and cost, minimum purchase, and redemption rate are marked `ASSUMPTION` in notebook 02 and should be replaced with client data. Notebook 01 can write `tacobueno.discounting_gold.promo_opportunity_slots` when `WRITE_TABLE = True`.
 
 ## Deployment and execution (DAB)
 

@@ -20,7 +20,7 @@ STAR = "tacobueno.discounting_dim"
     ),
 )
 def tb_store_ranking():
-    checks = spark.read.table(f"{STAR}.fact_check")
+    checks = spark.read.table(f"{STAR}.fact_check").where("is_analysis_ready")
     stores = spark.read.table(f"{STAR}.dim_store")
     free = F.col("promo_program") == "FREE"
     current = F.col("pos_regime") == "current"
