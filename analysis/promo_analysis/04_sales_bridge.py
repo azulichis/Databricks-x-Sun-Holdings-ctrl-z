@@ -4,20 +4,20 @@
 # environment_version = "6"
 # ///
 # MAGIC %md
-# MAGIC # 4. Puente de ventas: tráfico, canasta, mezcla, precio y descuentos
+# MAGIC # 4. Sales bridge: traffic, basket, mix, price, and discounts
 # MAGIC
-# MAGIC **Qué responde:** entre dos periodos comparables, ¿de dónde viene el cambio del ticket promedio y de la venta neta?
-# MAGIC Se separa en **tráfico** (más o menos tickets), **canasta** (más o menos unidades por ticket), **mezcla** (qué productos se venden),
-# MAGIC **precio de lista**, **productos nuevos o retirados** y **descuentos** (cupones, descuentos de ticket, otros).
+# MAGIC **What it answers:** between two comparable periods, where does the change in average check and net sales come from?
+# MAGIC It is split into **traffic** (more or fewer checks), **basket** (more or fewer units per check), **mix** (which products sell),
+# MAGIC **list price**, **new or retired products**, and **discounts** (coupons, check discounts, other).
 # MAGIC
-# MAGIC **Por qué importa:** el ticket registrado sube mucho más que el ticket neto. Este puente muestra cuánto del aumento es precio de lista
-# MAGIC (que no depende de ninguna promoción) y cuánto es comportamiento del cliente.
+# MAGIC **Why it matters:** the recorded check rises much more than the net check. This bridge shows how much of the increase is list price
+# MAGIC (which does not depend on any promotion) and how much is customer behavior.
 # MAGIC
-# MAGIC **Cómo cuadra:** todas las barras suman exactamente la diferencia de `fact_check.net_sales`. Misma regla que los dashboards:
-# MAGIC sin tickets anulados, solo filas listas para análisis y sin comidas de empleados (`promo_program = 'FREE'`).
+# MAGIC **How it reconciles:** all bars add up exactly to the change in `fact_check.net_sales`. Same rule as the dashboards:
+# MAGIC no voided checks, only analysis-ready rows, and no employee meals (`promo_program = 'FREE'`).
 # MAGIC
-# MAGIC **Qué NO hace:** no dice qué causó el cambio de precio ni si una promoción funcionó; describe de dónde sale el cambio.
-# MAGIC Requiere `model_lib.py` en la misma carpeta (versión del 8 dic o posterior).
+# MAGIC **What it does NOT do:** it does not say what caused the price change or whether a promotion worked; it describes where the change comes from.
+# MAGIC Requires `model_lib.py` in the same folder (Dec 8 version or later).
 
 # COMMAND ----------
 
@@ -30,18 +30,18 @@ for _p in (os.getcwd(), "/Workspace" + _nb_dir):
 import importlib, model_lib as L
 importlib.reload(L)
 
-# Ventanas de 4 semanas completas (lunes a domingo) y con el mismo festivo (Labor Day) en ambas.
+# Windows of 4 full weeks (Monday to Sunday) with the same holiday (Labor Day) in both.
 WINDOWS = {
     "Sep 2025 vs Sep 2026": (("2025-09-01", "2025-09-28"), ("2026-08-31", "2026-09-27")),
 }
-LEVEL = "menu_item"          # "menu_item" (más fino) o "report_group" (más robusto si cambiaron nombres de productos)
-WRITE_TABLE = False          # True: guarda el puente en tacobueno.discounting_gold.tb_sales_bridge
+LEVEL = "menu_item"          # "menu_item" (finer) or "report_group" (more robust if product names changed)
+WRITE_TABLE = False          # True: saves the bridge to tacobueno.discounting_gold.tb_sales_bridge
 
 # COMMAND ----------
 
 # MAGIC %md
 # MAGIC ## 1) Datos
-# MAGIC Dos consultas pequeñas (solo las 8 semanas de las ventanas). Los productos se identifican por **nombre**, no por código POS, porque el formato del código cambió el 19-20 de julio de 2026.
+# MAGIC Two small queries (only the 8 weeks of the windows). Products are identified by **name**, not by POS code, because the code format changed on July 19-20, 2026.
 
 # COMMAND ----------
 
@@ -51,15 +51,15 @@ for name, (base, comp) in WINDOWS.items():
     checks = spark.sql(L.bridge_checks_sql(base, comp)).toPandas()
     results[name] = L.sales_bridge(items, checks, LEVEL)
     s = results[name]["summary"]
-    print(f"{name}: {s['checks_base']:,.0f} -> {s['checks_comp']:,.0f} tickets | ticket neto {s['aov_base']:.2f} -> {s['aov_comp']:.2f} ({s['aov_change']:+.1%}) "
-          f"| diferencia sin explicar {s['reconciliation_gap']:.6f}")
+    print(f"{name}: {s['checks_base']:,.0f} -> {s['checks_comp']:,.0f} checks | net check {s['aov_base']:.2f} -> {s['aov_comp']:.2f} ({s['aov_change']:+.1%}) "
+          f"| unexplained difference {s['reconciliation_gap']:.6f}")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 2) Resumen del periodo
-# MAGIC Revisa que el cambio de ticket neto sea parecido al del dashboard *Comparable Sales* (+8.5% en la comparación septiembre 2025 a agosto 2026; esta ventana es otra, así que no será idéntico).
-# MAGIC `continuing_share_of_comp_gross` es la parte de la venta del periodo nuevo que viene de productos que existían en el periodo base: si es menor a ~90%, el efecto de mezcla y precio pierde confiabilidad.
+# MAGIC ## 2) Period summary
+# MAGIC Check that the change in net check is similar to the *Comparable Sales* dashboard (+8.5% comparing September 2025 to August 2026; this window is different, so it will not be identical).
+# MAGIC `continuing_share_of_comp_gross` is the share of the new period's sales that comes from products that existed in the base period: below ~90%, the mix and price effects become less reliable.
 
 # COMMAND ----------
 
@@ -70,24 +70,24 @@ for name, r in results.items():
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ### Revisiones de calidad
-# MAGIC - `unnamed_gross_share_*`: parte de la venta cuyo producto no tiene nombre o grupo en `dim_item` (se agrupan como "(no name)"). Si es alta, el efecto de mezcla y de productos nuevos pierde confiabilidad.
-# MAGIC - `reconciliation_gap` debe ser 0. `item_discount_*` muestra el descuento por artículo del POS anterior (solo existe antes de la migración).
+# MAGIC ### Quality checks
+# MAGIC - `unnamed_gross_share_*`: share of sales whose product has no name or group in `dim_item` (grouped as "(no name)"). If it is high, the mix and new-product effects become less reliable.
+# MAGIC - `reconciliation_gap` must be 0. `item_discount_*` shows the item-level discount of the previous POS (it only exists before the migration).
 
 # COMMAND ----------
 
 for name, r in results.items():
     s = r["summary"]
-    print(f"{name}: venta sin nombre de producto base {s['unnamed_gross_share_base']:.1%} / nueva {s['unnamed_gross_share_comp']:.1%} | "
-          f"cobertura de productos continuos {s['continuing_share_of_comp_gross']:.1%} | diferencia sin explicar {s['reconciliation_gap']:.6f}")
+    print(f"{name}: sales without a product name base {s['unnamed_gross_share_base']:.1%} / new {s['unnamed_gross_share_comp']:.1%} | "
+          f"continuing-product coverage {s['continuing_share_of_comp_gross']:.1%} | unexplained difference {s['reconciliation_gap']:.6f}")
 n_bad = int((items["units"].astype(float) <= 0).sum())
-print(f"Filas de producto con unidades <= 0: {n_bad}")
+print(f"Product rows with units <= 0: {n_bad}")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 3) Puente del ticket promedio (dólares por ticket)
-# MAGIC Cada barra es lo que aporta a la diferencia entre el ticket neto del periodo base y el del periodo nuevo.
+# MAGIC ## 3) Average check bridge (dollars per check)
+# MAGIC Each bar is its contribution to the difference between the base period's net check and the new period's.
 
 # COMMAND ----------
 
@@ -95,16 +95,16 @@ for name, r in results.items():
     a = r["aov"]; s = r["summary"]
     display(a.round(4))
     fig, ax = plt.subplots(figsize=(9, 4.2))
-    short = ["Canasta", "Mezcla", "Precio de lista", "Productos nuevos/retirados", "Cupones", "Descuentos de ticket", "Otros"]
-    L.waterfall(ax, short, a["usd_per_check"].tolist(), "Ticket base", "Ticket nuevo", s["aov_base"], fmt="{:,.2f}",
-                title=f"Puente del ticket neto promedio: {name}", unit="USD por ticket")
+    short = ["Basket", "Mix", "List price", "New/retired products", "Coupons", "Check discounts", "Other"]
+    L.waterfall(ax, short, a["usd_per_check"].tolist(), "Base check", "New check", s["aov_base"], fmt="{:,.2f}",
+                title=f"Average net check bridge: {name}", unit="USD per check")
     plt.tight_layout(); plt.show()
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 4) Puente de la venta neta total (dólares)
-# MAGIC Igual que el anterior, pero multiplicado por los tickets del periodo nuevo, más el efecto de **tráfico** (más o menos tickets al ticket base).
+# MAGIC ## 4) Total net sales bridge (dollars)
+# MAGIC Same as above, but multiplied by the new period's checks, plus the **traffic** effect (more or fewer checks at the base check).
 
 # COMMAND ----------
 
@@ -112,16 +112,16 @@ for name, r in results.items():
     t = r["total"]; s = r["summary"]
     display(t.round(4))
     fig, ax = plt.subplots(figsize=(9, 4.2))
-    short = ["Tráfico", "Canasta", "Mezcla", "Precio de lista", "Productos nuevos/retirados", "Cupones", "Descuentos de ticket", "Otros"]
-    L.waterfall(ax, short, (t["usd"] / 1e3).tolist(), "Venta base", "Venta nueva", s["net_sales_base"] / 1e3, fmt="{:,.0f}",
-                title=f"Puente de la venta neta: {name}", unit="miles de USD")
+    short = ["Traffic", "Basket", "Mix", "List price", "New/retired products", "Coupons", "Check discounts", "Other"]
+    L.waterfall(ax, short, (t["usd"] / 1e3).tolist(), "Base sales", "New sales", s["net_sales_base"] / 1e3, fmt="{:,.0f}",
+                title=f"Net sales bridge: {name}", unit="thousands of USD")
     plt.tight_layout(); plt.show()
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 5) Qué productos subieron de precio
-# MAGIC Cambio del precio de lista promedio por producto (solo productos que se vendieron en ambos periodos), ordenados por venta del periodo nuevo.
+# MAGIC ## 5) Which products went up in price
+# MAGIC Change in average list price per product (only products sold in both periods), sorted by sales in the new period.
 
 # COMMAND ----------
 
@@ -129,17 +129,17 @@ for name, r in results.items():
     it = r["items"]
     cols = [c for c in ["report_group", "menu_item"] if c in it.columns] + ["units_comp", "gross_comp", "price_base", "price_comp", "price_change"]
     display(it[cols].head(25).round(3))
-    print(f"Cambio de precio ponderado por las unidades del periodo nuevo: {r['summary']['price_index']:+.1%}")
+    print(f"Price change weighted by the new period's units: {r['summary']['price_index']:+.1%}")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 6) Cómo leerlo (y cómo no)
-# MAGIC - **Precio de lista** es lo que habría subido el ticket aunque los clientes compraran lo mismo. Hubo dos alzas de precio en toda la cadena (21 abr 2025 y 6 jul 2026); la de 2026 está dentro de esta comparación.
-# MAGIC - **Canasta y mezcla** son comportamiento del cliente (y de combos y ofertas), pero **no se pueden atribuir a una promoción**: todo cambió a la vez y no hay tiendas de control.
-# MAGIC - **Cupones y descuentos de ticket** muestran cuánto cambió el costo de los descuentos por ticket; un signo positivo significa que se descontó menos que en el periodo base.
-# MAGIC - **Otros** es lo que queda: líneas sin precio, redondeos, y cualquier descuento por artículo del POS anterior que no esté en las dos columnas anteriores. En `summary`, `item_discount_base` y `item_discount_comp` muestran cuánto fue.
-# MAGIC - Si `continuing_share_of_comp_gross` es baja, vuelve a correr con `LEVEL = "report_group"`.
+# MAGIC ## 6) How to read it (and how not to)
+# MAGIC - **List price** is how much the check would have risen even if customers bought the same things. There were two chain-wide price increases (Apr 21, 2025 and Jul 6, 2026); the 2026 one falls inside this comparison.
+# MAGIC - **Basket and mix** are customer behavior (and combos and offers), but **cannot be attributed to a promotion**: everything changed at once and there are no control stores.
+# MAGIC - **Coupons and check discounts** show how much the cost of discounts per check changed; a positive sign means less was discounted than in the base period.
+# MAGIC - **Other** is what is left: lines without a price, rounding, and any item-level discount from the previous POS not in the two previous columns. In `summary`, `item_discount_base` and `item_discount_comp` show how much it was.
+# MAGIC - If `continuing_share_of_comp_gross` is low, run it again with `LEVEL = "report_group"`.
 
 # COMMAND ----------
 

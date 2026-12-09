@@ -1,19 +1,19 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # Combos: composición, economía y propuesta de precio
-# MAGIC Analiza los combos del POS actual: qué productos y bebidas trae cada combo (líneas a $0 de la misma cuenta),
-# MAGIC cuánto ingreso neto genera cada uno y el historial de precio del Combo 2 para evaluar una subida.
+# MAGIC # Combos: composition, economics, and price proposal
+# MAGIC Analyzes the combos of the current POS: which products and drinks each combo includes ($0 lines on the same check),
+# MAGIC how much net revenue each one generates, and the price history of Combo 2 to evaluate a price increase.
 
 # COMMAND ----------
 
-# DBTITLE 1,Base de picks por combo (líneas a $0)
+# DBTITLE 1,Picks per combo ($0 lines)
 from pyspark.sql import functions as F
 
-# Base: líneas POS y pareo padre-hijo de combos (POS actual)
+# Base: POS lines and parent-child pairing of combos (current POS)
 lines = spark.table("tacobueno.discounting_silver.tb_transactions_clean")
 
-# Padre: combos con precio real; solo cuentas con UN solo combo distinto
-# (evita atribuir picks al combo equivocado cuando hay 2+ combos en la cuenta)
+# Parent: combos with a real price; only checks with ONE distinct combo
+# (avoids assigning picks to the wrong combo when a check has 2+ combos)
 combos = (
     lines
     .where((F.col("pos_regime") == "current") & (F.col("report_group") == "(M) Combos")
@@ -24,15 +24,15 @@ combos = (
     .select("store_id", "txn_date", "check_number", "combo")
 )
 
-# Hijos (POS actual): opciones incluidas en el combo = líneas a $0 en la misma cuenta
-# (elección de producto, tamaño de bebida, salsas). El sufijo '(combo)' y
-# is_component_line SOLO existen en legacy; en current los picks van a $0 sin sufijo.
+# Children (current POS): options included in the combo = $0 lines on the same check
+# (product choice, drink size, sauces). The '(combo)' suffix and
+# is_component_line ONLY exist in legacy; in current the picks are $0 lines without a suffix.
 children = lines.where(
     (F.col("menu_price") == 0) & F.col("menu_item").isNotNull()
     & (~F.col("is_coupon_line")) & (~F.col("is_donation"))
 ).select("store_id", "txn_date", "check_number", "menu_item")
 
-# Pareo: cada pick unido al combo de su cuenta
+# Pairing: each pick joined to the combo of its check
 picks = (children.join(combos, ["store_id", "txn_date", "check_number"])
     .select("combo", "store_id", "txn_date", "check_number",
             F.col("menu_item").alias("pick")))
@@ -41,11 +41,11 @@ display(picks.limit(20))
 
 # COMMAND ----------
 
-# DBTITLE 1,Economía por combo (precio, ingreso, descuento)
+# DBTITLE 1,Economics per combo (price, revenue, discount)
 from pyspark.sql import functions as F
 
-# Economía por combo: unidades vendidas, precio, ingreso bruto, descuento y neto.
-# Nota: no hay datos de costo, así que 'neto' = ingreso menos descuentos (no ganancia real).
+# Economics per combo: units sold, price, gross revenue, discount, and net.
+# Note: there is no cost data, so 'net' = revenue minus discounts (not real profit).
 combo_sales = (
     lines
     .where((F.col("pos_regime") == "current") & (F.col("report_group") == "(M) Combos")
@@ -68,11 +68,11 @@ display(combo_sales)
 
 # COMMAND ----------
 
-# DBTITLE 1,Productos vendidos dentro de combos (total)
+# DBTITLE 1,Products sold inside combos (total)
 from pyspark.sql import functions as F
 
-# Unidades de cada producto vendidas DENTRO de combos (todos los combos juntos).
-# Excluyo 'Modifier (NR)' porque es línea genérica de modificadores, no un producto.
+# Units of each product sold INSIDE combos (all combos together).
+# 'Modifier (NR)' is excluded because it is a generic modifier line, not a product.
 productos_en_combo = (
     picks
     .where(F.col("pick") != "Modifier (NR)")
@@ -90,26 +90,26 @@ display(productos_en_combo)
 
 # COMMAND ----------
 
-# DBTITLE 1,Reglas de lectura corregidas (Productos en combos)
+# DBTITLE 1,How to read it, corrected (products in combos)
 # MAGIC %md
-# MAGIC # Cómo leer "Productos vendidos dentro de combos" (reglas corregidas, 2026-12-07)
+# MAGIC # How to read "Products sold inside combos" (corrected rules, 2026-12-07)
 # MAGIC
-# MAGIC * **Unidades = piezas servidas, no pedidos.** El Combo 2 trae 3 Beef Crispy Tacos por cuenta; el Party Combo trae ~2.2 Party Burritos + ~2.2 Party Tacos. La tabla sirve para producción/compras, NO como ranking de preferencia del cliente.
-# MAGIC * **Un solo color dominante = contenido fijo** (diseño del menú, no elección). Ej.: Beef Mucho Nachos (88,462 uds, 100% Combo 3). En el Combo 1 los tres platos vienen fijos ~1 por cuenta (Muchaco 237,593 / Bean Burrito 231,840 / Crispy Taco 220,949 sobre 219,053 cuentas; 91.5% trae los tres juntos): no existe "el más pedido" dentro del combo.
-# MAGIC * **Colores repartidos parejo** = acompaña a todo el menú o es contenido de varios combos. Ej.: Original Salsa (ningún combo supera el 21% de sus unidades).
-# MAGIC * **Aparece donde no le toca = elección del cliente (sustitución).** Ej.: Beef Soft Taco en Combo 6 (546 uds) y Party (277) — es la sustitución favorita (18,549 sustituciones en Combo 1).
-# MAGIC * **Party Burrito / Party Taco: 87-88% de sus unidades vienen del Party Combo.** Si el LTO se retira, esos productos pierden casi todo su volumen de golpe.
-# MAGIC * **La elección real del cliente** vive en la celda "Picks por tipo de decisión + mezcla de bebida": bebida chica 53-59% (74% en Party), sides en ~8% de cuentas, salsas en ~4%.
-# MAGIC * El ingreso de combos NO se infla con los picks: las líneas hijo a $0 suman $0; el dinero viene solo de la línea del combo padre.
+# MAGIC * **Units = pieces served, not orders.** Combo 2 includes 3 Beef Crispy Tacos per check; the Party Combo includes ~2.2 Party Burritos + ~2.2 Party Tacos. The table is useful for production/purchasing, NOT as a ranking of customer preference.
+# MAGIC * **A single dominant color = fixed content** (menu design, not a choice). E.g.: Beef Mucho Nachos (88,462 units, 100% Combo 3). In Combo 1 the three dishes are fixed, ~1 per check (Muchaco 237,593 / Bean Burrito 231,840 / Crispy Taco 220,949 over 219,053 checks; 91.5% include all three): there is no "most ordered" item inside the combo.
+# MAGIC * **Colors spread evenly** = it goes with the whole menu or is content of several combos. E.g.: Original Salsa (no combo exceeds 21% of its units).
+# MAGIC * **Shows up where it does not belong = customer choice (substitution).** E.g.: Beef Soft Taco in Combo 6 (546 units) and Party (277) — it is the favorite substitution (18,549 substitutions in Combo 1).
+# MAGIC * **Party Burrito / Party Taco: 87-88% of their units come from the Party Combo.** If the LTO is retired, those products lose almost all their volume at once.
+# MAGIC * **The real customer choice** lives in the cell "Picks by decision type + drink mix": small drink 53-59% (74% in Party), sides in ~8% of checks, sauces in ~4%.
+# MAGIC * Combo revenue is NOT inflated by the picks: the $0 child lines add up to $0; the money comes only from the parent combo line.
 
 # COMMAND ----------
 
-# DBTITLE 1,Composición de cada combo (por categoría)
+# DBTITLE 1,Composition of each combo (by category)
 from pyspark.sql import functions as F
 
 lines = spark.table("tacobueno.discounting_silver.tb_transactions_clean")
 
-# Padre: cuenta con UN solo combo distinto (POS actual)
+# Parent: check with ONE distinct combo (current POS)
 combos = (
     lines
     .where((F.col("pos_regime") == "current") & (F.col("report_group") == "(M) Combos")
@@ -120,8 +120,8 @@ combos = (
     .select("store_id", "txn_date", "check_number", "combo")
 )
 
-# Composición de cada combo: qué opciones trae, agrupadas por categoría.
-# La categoría (report_group) viene de dim_item vía pos_code del pick.
+# Composition of each combo: which options it includes, grouped by category.
+# The category (report_group) comes from dim_item through the pick's pos_code.
 dim_cat = spark.table("tacobueno.discounting_dim.dim_item").select(
     "pos_code", F.col("report_group").alias("categoria"))
 
@@ -153,10 +153,10 @@ display(composicion)
 
 # COMMAND ----------
 
-# DBTITLE 1,Picks por tipo de decisión + mezcla de bebida
+# DBTITLE 1,Picks by decision type + drink mix
 from pyspark.sql import functions as F
 
-# Picks clasificados por tipo de decisión del cliente
+# Picks classified by the customer's decision type
 picks_typed = picks_full.withColumn("tipo",
     F.when(F.col("categoria").isin("(I) Paper", "(M) Beverages"), "Bebida")
      .when(F.col("categoria") == "(M) Condiments", "Salsa/Condimento")
@@ -174,7 +174,7 @@ picks_tipo = (picks_typed.groupBy("combo", "tipo")
     .orderBy("combo", F.desc("unidades")))
 display(picks_tipo)
 
-# La elección real: mezcla de bebida por combo
+# The real choice: drink mix per combo
 beb = picks_typed.where(F.col("tipo") == "Bebida")
 beb_mix = (beb.groupBy("combo", "pick").agg(F.count("*").alias("unidades")))
 beb_tot = beb.groupBy("combo").agg(F.count("*").alias("total_beb"))
@@ -185,11 +185,11 @@ display(bebida_mix)
 
 # COMMAND ----------
 
-# DBTITLE 1,Propuesta de subida de precio Combo 2
+# DBTITLE 1,Combo 2 price increase proposal
 from pyspark.sql import functions as F
 
-# Propuesta: subir precio del Combo 2 (3 Beef Crispy Tacos + bebida, ~$9.07)
-# Historial mensual: si el precio ya cambió en algún mes, ahí se ve la elasticidad real.
+# Proposal: raise the price of Combo 2 (3 Beef Crispy Tacos + drink, ~$9.07)
+# Monthly history: if the price already changed in some month, that shows the real elasticity.
 c2 = (lines.where((F.col("pos_regime") == "current") & (F.col("menu_item") == "Combo 2 (NR)")
       & (F.col("menu_price") > 0) & (~F.col("is_coupon_line"))))
 
@@ -201,15 +201,15 @@ mensual = (c2.groupBy("month_year")
     .orderBy("month_year"))
 display(mensual)
 
-# Puntos de precio del menú (por tamaño de bebida)
+# Menu price points (by drink size)
 display(c2.groupBy("menu_price").agg(F.count("*").alias("lineas")).orderBy("menu_price"))
 
 # COMMAND ----------
 
-# DBTITLE 1,Conclusión de los hallazgos
+# DBTITLE 1,Conclusion of the findings
 # MAGIC %md
-# MAGIC # Conclusión de los hallazgos
+# MAGIC # Conclusion of the findings
 # MAGIC
-# MAGIC * El combo que más **ingreso neto** da es el **Combo 1** ($2.60M, 25% del ingreso total de combos).
-# MAGIC * Dentro de ese combo se venden **Bean Burrito + Beef Crispy Taco + Beef Muchaco** como contenido fijo: **91.5% de las cuentas traen los tres platos juntos** (~1 por cuenta de cada uno, por diseño del menú — no es elección del cliente).
-# MAGIC * De bebida, la **Small Drink Paper** es la preferida (**54%** en Combo 1; 53-59% en todos los combos), seguida de la mediana (26%) y la grande (16%); el precio del combo escala con el tamaño ($9.65 / $10.33 / $11.16).
+# MAGIC * The combo with the highest **net revenue** is **Combo 1** ($2.60M, 25% of total combo revenue).
+# MAGIC * That combo sells **Bean Burrito + Beef Crispy Taco + Beef Muchaco** as fixed content: **91.5% of checks include all three dishes** (~1 of each per check, by menu design — not a customer choice).
+# MAGIC * For drinks, the **Small Drink Paper** is the favorite (**54%** in Combo 1; 53-59% across all combos), followed by medium (26%) and large (16%); the combo price scales with size ($9.65 / $10.33 / $11.16).

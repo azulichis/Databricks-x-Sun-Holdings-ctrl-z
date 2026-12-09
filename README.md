@@ -85,7 +85,7 @@ Databricks notebooks in source format (`.py`). Import them into the workspace wi
 | `ElasticityJuly.py` | Same model for the July 2026 list-price increase (current POS) |
 | `Elasticity_Events.py` | Configurable version of the model for any price event (list increase or end of a promo), using effective or list price |
 
-> Some cells in `EDA.py` and `Despues_del_EDA.py` were written against an earlier version of silver/gold and reference columns or values that changed (`item_discount`, `total_discount`, `sales_amount`, `item_discount_amount`, `net_sales_pre_tax`, `pos_regime = 'A_old' / 'B_new'`). They are marked with `NOTA` comments.
+> Some cells in `EDA.py` and `Despues_del_EDA.py` were written against an earlier version of silver/gold and reference columns or values that changed (`item_discount`, `total_discount`, `sales_amount`, `item_discount_amount`, `net_sales_pre_tax`, `pos_regime = 'A_old' / 'B_new'`). They are marked with `NOTE` comments.
 
 ### Promotion model (`analysis/promo_analysis/`)
 
