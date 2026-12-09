@@ -1,0 +1,13 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+
+# Databricks bundle local state
+.databricks/
+
+# Local environment
+.env
+.venv/

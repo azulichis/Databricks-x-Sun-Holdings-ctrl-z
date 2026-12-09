@@ -20,7 +20,7 @@ STAR = "tacobueno.discounting_dim"
     ),
 )
 def tb_monthly_sales_summary():
-    checks = spark.read.table(f"{STAR}.fact_check")
+    checks = spark.read.table(f"{STAR}.fact_check").where("is_analysis_ready")
     months = spark.read.table(f"{STAR}.dim_date").select("date_key", "month_year")
     free = F.col("promo_program") == "FREE"
     return (

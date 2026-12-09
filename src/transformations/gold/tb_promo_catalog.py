@@ -20,7 +20,7 @@ STAR = "tacobueno.discounting_dim"
     ),
 )
 def tb_promo_catalog():
-    lines = spark.read.table(f"{STAR}.fact_transaction_line").where(F.col("is_coupon_line") & ~F.col("is_voided"))
+    lines = spark.read.table(f"{STAR}.fact_transaction_line").where("is_analysis_ready").where(F.col("is_coupon_line") & ~F.col("is_voided"))
     items = spark.read.table(f"{STAR}.dim_item").select("item_key", "promo_type", "promo_code", "pos_code")
     days = spark.read.table(f"{STAR}.dim_date").select("date_key", "full_date")
     return (
